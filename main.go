@@ -1641,6 +1641,8 @@ func main() {
   MaxIdleConns:100,
   IdleConnTimeout:90*time.Second,
   TLSHandshakeTimeout:15*time.Second,
+  TLSClientConfig:postQuantumTLS(nil),
+  ForceAttemptHTTP2:true,
   ResponseHeaderTimeout:2*time.Minute,
   ExpectContinueTimeout:1*time.Second,
  }
