@@ -19,7 +19,114 @@ jobs:
       - name: Exercise real release lookup, download and staging
         env:
           SYNCRIA_LIVE_UPDATE_TEST: '1'
-        run: go test -count=1 -run '^TestPublishedStableReleaseDownloadAndStage$' -v .
+        run: |
+          go mod tidy
+          go test -count=1 -run '^TestPublishedStableReleaseDownloadAndStage
+      - name: Test legacy manual recovery with published binaries and persisted index
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          cd "$work"
+          old=syncria-v0.8.7-docker-linux-amd64.tar.gz
+          for spec in "v0.8.7/$old" v0.8.8/syncria-linux-amd64 v0.8.8/SHA256SUMS; do
+            curl -fsSL --retry 3 --max-time 300 "https://github.com/gigabytegrove/syncria/releases/download/$spec" -o "${spec##*/}"
+          done
+          printf '%s  %s\n' 24f397b4dd8681f39154727d75e17374fbe2947b9ab6582f340a00259ff5be62 "$old" f93f9097e9b6a51e026310227d06ee8e8babc8838c1213e86a7dd1c4238e442b syncria-linux-amd64 52c73a7b3812c526d4b3197210cf8df576b2aa7fc50e3b8991ea7a5256cc3cc6 SHA256SUMS | sha256sum -c -
+          docker load -i "$old"
+          volume="syncria-acceptance-$GITHUB_RUN_ID"
+          docker volume create "$volume" >/dev/null
+          cid="$(docker run -d -p 127.0.0.1::9764 -v "$volume:/data" ghcr.io/gigabytegrove/syncria:v0.8.7)"
+          cleanup() { rc=$?; trap - EXIT; docker logs "$cid" || true; docker rm -f "$cid" >/dev/null || true; docker volume rm "$volume" >/dev/null || true; exit "$rc"; }
+          trap cleanup EXIT
+          url="http://$(docker port "$cid" 9764/tcp)"
+          ready=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 3 "$url/" >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          pass="$(openssl rand -hex 24)"
+          curl -fsS --max-time 20 -c cookies -o /dev/null --data-urlencode action=setup --data-urlencode "password=$pass" "$url/action"
+          unset pass
+          curl -fsS -b cookies "$url/api/update/status?running=1" | jq -e '.current=="v0.8.7"'
+          docker exec "$cid" test -s /data/syncria-index.db
+          curl -fsS -b cookies --max-time 120 -F binary=@syncria-linux-amd64 -F checksums=@SHA256SUMS "$url/api/update/manual" | jq -e '.accepted==true'
+          ready=0
+          for i in $(seq 1 90); do
+            if curl -fsS -b cookies --max-time 3 "$url/api/update/status?running=1" 2>/dev/null | jq -e '.current=="v0.8.8"' >/dev/null; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          docker exec "$cid" test -s /data/syncria-index.db
+          docker exec "$cid" test -x /data/runtime/previous
+          docker exec "$cid" sha256sum /data/runtime/current | grep -F f93f9097e9b6a51e026310227d06ee8e8babc8838c1213e86a7dd1c4238e442b
+          curl -fsS -b cookies --max-time 90 "$url/api/update/status?refresh=1" | jq -e '.current=="v0.8.8" and .latest=="v0.8.8" and .available==false and (.error|not) and (.pending|not)'
+          echo "PASS: authenticated recovery, supervised restart, index persistence and repaired public discovery"
+  container-distribution:
+    # Package write access must be granted to this repository before dispatch.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Promote exact previously built public archives (no compilation)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(gh api repos/gigabytegrove/syncria/releases/latest --jq .tag_name)" = v0.8.8
+          image=ghcr.io/gigabytegrove/syncria
+          work="$(mktemp -d)"
+          cd "$work"
+          for arch in amd64 arm64; do
+            asset="syncria-v0.8.8-docker-linux-$arch.tar.gz"
+            curl -fsSL --retry 3 "https://github.com/gigabytegrove/syncria/releases/download/v0.8.8/$asset" -o "$asset"
+          done
+          printf '%s  %s\n' 10a8fcc6490d7bd034b43aa41884a0d7a0ea570044c5e3c4d6c3091473fc78c5 syncria-v0.8.8-docker-linux-amd64.tar.gz f6721f9f5f0d4ac43aa0ba90747d2e9935ffb8d62e95daf92adc8b1e4ca83335 syncria-v0.8.8-docker-linux-arm64.tar.gz | sha256sum -c -
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            asset="syncria-v0.8.8-docker-linux-$arch.tar.gz"
+            expected="$(python3 - "$asset" "$arch" <<'PY'
+          import hashlib,json,sys,tarfile
+          with tarfile.open(sys.argv[1],"r:gz") as t:
+              m=json.load(t.extractfile("manifest.json"))
+              assert len(m)==1 and m[0]["RepoTags"]==["ghcr.io/gigabytegrove/syncria:v0.8.8"]
+              raw=t.extractfile(m[0]["Config"]).read()
+              cfg=json.loads(raw)
+              assert cfg["architecture"]==sys.argv[2] and cfg["os"]=="linux"
+              print("sha256:"+hashlib.sha256(raw).hexdigest())
+          PY
+            )"
+            printf '%s\n' "$expected" > "$arch.config"
+            ref="$image:v0.8.8-$arch"
+            if docker buildx imagetools inspect --raw "$ref" > "$arch.remote.json" 2>/dev/null; then
+              jq -e --arg id "$expected" '.config.digest==$id' "$arch.remote.json" >/dev/null
+            else
+              docker load -i "$asset"
+              test "$(docker image inspect -f '{{.Architecture}}' "$image:v0.8.8")" = "$arch"
+              docker tag "$image:v0.8.8" "$ref"
+              docker push --platform "linux/$arch" "$ref"
+              docker buildx imagetools inspect --raw "$ref" | jq -e --arg id "$expected" '.config.digest==$id'
+              docker image rm "$image:v0.8.8" "$ref" || true
+            fi
+          done
+          verify_index() {
+            docker buildx imagetools inspect --raw "$image:$1" > index.json
+            for arch in amd64 arm64; do
+              digest="$(jq -er --arg arch "$arch" '.manifests[] | select(.platform.os=="linux" and .platform.architecture==$arch) | .digest' index.json)"
+              docker buildx imagetools inspect --raw "$image@$digest" | jq -e --arg id "$(cat "$arch.config")" '.config.digest==$id'
+            done
+          }
+          for tag in v0.8.8 0.8.8; do
+            if docker buildx imagetools inspect "$image:$tag" >/dev/null 2>&1; then verify_index "$tag"
+            else docker buildx imagetools create --tag "$image:$tag" "$image:v0.8.8-amd64" "$image:v0.8.8-arm64"; verify_index "$tag"; fi
+          done
+          test "$(gh api repos/gigabytegrove/syncria/releases/latest --jq .tag_name)" = v0.8.8
+          docker buildx imagetools create --tag "$image:latest" "$image:v0.8.8"
+          docker logout ghcr.io
+          for tag in v0.8.8 0.8.8 latest; do verify_index "$tag"; done
+ -v .
       - name: Test legacy manual recovery with published binaries and persisted index
         shell: bash
         run: |
