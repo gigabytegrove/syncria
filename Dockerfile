@@ -9,7 +9,7 @@ RUN npm install --no-audit --no-fund && npm run build:css
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-ARG APP_VERSION=v0.8.7
+ARG APP_VERSION=v0.8.8
 WORKDIR /src
 COPY go.mod ./
 COPY *.go ./

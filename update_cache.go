@@ -33,26 +33,23 @@ func lookupUpdateStatus(ctx context.Context,force bool) map[string]any {
   if force&&now.Sub(updateLookup.lastRefresh)<15*time.Second {return updateLookup.response}
  }
  if force {updateLookup.lastRefresh=now}
- c,cancel:=context.WithTimeout(ctx,15*time.Second)
+ c,cancel:=context.WithTimeout(ctx,45*time.Second)
  defer cancel()
  status:=map[string]any{"current":appVersion}
  ttl:=5*time.Minute
- tag,err:=latestTag(c)
- if err != nil {
-  status["error"]=err.Error()
-  ttl=10*time.Minute
- } else {
-  status["latest"]=tag
-  newer:=newerVersion(tag,appVersion)
-  status["available"]=false
+ release,err:=latestRelease(c)
+ if err!=nil {
+  if _,ok:=versionParts(release.Tag);ok&&!release.Draft&&!release.Prerelease&&newerVersion(release.Tag,appVersion){
+   status["latest"]=release.Tag
+   status["available"]=false
+   status["pending"]=true
+   status["message"]=err.Error()
+  }else{status["error"]=err.Error()}
+  ttl=30*time.Second
+ }else{
+  status["latest"]=release.Tag
+  status["available"]=newerVersion(release.Tag,appVersion)
   status["pending"]=false
-  if newer {
-   if _,err=releaseForTag(c,tag);err!=nil {
-    status["pending"]=true
-    status["message"]=err.Error()
-    ttl=10*time.Minute
-   } else {status["available"]=true}
-  }
  }
  updateLookup.response=status
  updateLookup.validUntil=time.Now().Add(ttl)

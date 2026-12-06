@@ -113,26 +113,24 @@ func installVerifiedManualBinary(source,base string)error {
  if err:=os.Chmod(source,0700);err!=nil{return err}
  current:=filepath.Join(base,"current")
  previous:=filepath.Join(base,"previous")
- backup:=filepath.Join(base,".manual-previous")
- _=os.Remove(backup)
- if _,err:=os.Stat(current);err==nil {
-  if err=os.Rename(current,backup);err!=nil{return err}
- }else if errors.Is(err,os.ErrNotExist){
-  executable,err:=os.Executable()
-  if err!=nil{return err}
-  in,err:=os.Open(executable)
-  if err!=nil{return err}
-  out,err:=os.OpenFile(backup,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0700)
-  if err!=nil{in.Close();return err}
-  _,copyErr:=io.Copy(out,in)
-  closeErr:=out.Close()
-  in.Close()
-  if copyErr!=nil||closeErr!=nil {_=os.Remove(backup);return errors.New("could not preserve current binary")}
- }else{return err}
- if err:=os.Rename(source,current);err!=nil {
-  if _,statErr:=os.Stat(current);errors.Is(statErr,os.ErrNotExist){_ =os.Rename(backup,current)}
-  return err
- }
- _=os.Remove(previous)
- return os.Rename(backup,previous)
+ original:=current
+ if _,err:=os.Stat(current);errors.Is(err,os.ErrNotExist){
+  original,err=os.Executable();if err!=nil{return err}
+ }else if err!=nil{return err}
+ in,err:=os.Open(original);if err!=nil{return fmt.Errorf("cannot preserve current executable: %w",err)}
+ defer in.Close()
+ info,err:=in.Stat();if err!=nil{return err}
+ if !info.Mode().IsRegular()||info.Size()<=0{return errors.New("previous executable is not a regular nonempty file")}
+ backup,err:=os.CreateTemp(base,".previous-");if err!=nil{return err}
+ name:=backup.Name();defer os.Remove(name)
+ if err=backup.Chmod(0700);err!=nil{backup.Close();return err}
+ n,err:=io.Copy(backup,in)
+ if err!=nil||n!=info.Size(){backup.Close();return errors.New("could not preserve complete current executable")}
+ if err=backup.Sync();err!=nil{backup.Close();return err}
+ if err=backup.Close();err!=nil{return err}
+ if err=os.Rename(name,previous);err!=nil{return fmt.Errorf("cannot commit rollback executable: %w",err)}
+ // Atomic replacement: current stays executable until the verified new file
+ // is ready, and a complete rollback file is already committed.
+ if err=os.Rename(source,current);err!=nil{return fmt.Errorf("cannot activate verified executable: %w",err)}
+ return nil
 }
