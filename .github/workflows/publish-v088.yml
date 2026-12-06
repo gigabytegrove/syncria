@@ -82,11 +82,13 @@ jobs:
             echo "Existing tag detected; refusing overwrite"; exit 1
           fi
           gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Syncria v0.8.8" --notes-file docs/RELEASE-v0.8.8.md --draft
-          gh release view "$tag" --json assets > /tmp/syncria-assets.json
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > /tmp/syncria-assets.json
           python3 - <<'PY'
           import hashlib,json,pathlib
           files={p.name:p for p in pathlib.Path("dist").iterdir() if p.is_file()}
-          assets=json.load(open("/tmp/syncria-assets.json"))["assets"]
+          releases=[r for page in json.load(open("/tmp/syncria-assets.json")) for r in page if r["tag_name"]=="v0.8.8"]
+          assert len(releases)==1 and releases[0]["draft"] and releases[0]["target_commitish"]==__import__("os").environ["GITHUB_SHA"]
+          assets=releases[0]["assets"]
           assert len(files)==11 and {a["name"] for a in assets}==set(files)
           for a in assets:
               p=files[a["name"]]

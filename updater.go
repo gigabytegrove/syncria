@@ -51,55 +51,8 @@ var updaterTransport http.RoundTripper = func() http.RoundTripper {
  t.ResponseHeaderTimeout = 30*time.Second
  return t
 }()
-var stableVersionPattern = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)package main
-
-import (
- "bufio"
- "context"
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "errors"
- "fmt"
- "io"
- "net/http"
- "net/url"
- "regexp"
- "os"
- "path/filepath"
- "runtime"
- "strconv"
- "sync"
- "strings"
- "time"
-)
-
-)
-var releaseDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}package main
-
-import (
- "bufio"
- "context"
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "errors"
- "fmt"
- "io"
- "net/http"
- "net/url"
- "regexp"
- "os"
- "path/filepath"
- "runtime"
- "strconv"
- "sync"
- "strings"
- "time"
-)
-
-)
-
+var stableVersionPattern = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)\.([0-9]+)$`)
+var releaseDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
 // githubRetryAfter honors secondary limits and primary rate-limit reset headers.
 func githubRetryAfter(resp *http.Response) time.Duration {
