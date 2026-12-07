@@ -46,3 +46,40 @@ jobs:
             security-modules.txt
             security-build/modules-*.txt
 
+  container:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: resolved-security-dependencies
+          path: resolved
+      - name: Build actual container with verified Go dependency graph
+        run: |
+          set -Eeuo pipefail
+          cp resolved/go.mod resolved/go.sum .
+          docker build --build-arg APP_VERSION=v0.8.8 --build-arg TARGETOS=linux --build-arg TARGETARCH=${{ matrix.arch }} -t syncria-security:candidate .
+          mkdir -p evidence
+          cid="$(docker create syncria-security:candidate)"
+          docker cp "$cid:/usr/local/bin/syncria" evidence/syncria
+          docker rm "$cid"
+          docker run --rm --entrypoint sh syncria-security:candidate -ec 'apk info -vv; command -v mount.cifs; command -v mount.nfs; command -v smbclient' > evidence/packages.txt
+          docker save syncria-security:candidate -o /tmp/syncria-security.tar
+          docker run --rm -v /tmp/syncria-security.tar:/scan/image.tar:ro ghcr.io/aquasecurity/trivy:0.77.0 image --input /scan/image.tar --scanners vuln --format json --timeout 30m > evidence/trivy.json
+          jq -e '.Results | type=="array"' evidence/trivy.json
+          jq '[.Results[]?.Vulnerabilities[]? | select(.Severity=="CRITICAL" or .Severity=="HIGH") | {id:.VulnerabilityID,package:.PkgName,installed:.InstalledVersion,fixed:.FixedVersion,severity:.Severity}]' evidence/trivy.json > evidence/high-critical.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: syncria-security-${{ matrix.arch }}
+          path: evidence/
