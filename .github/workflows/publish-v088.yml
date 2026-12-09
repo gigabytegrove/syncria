@@ -1,7 +1,5 @@
 name: Syncria v0.8.8 production updater repair
 on:
-  push:
-    branches: [release/0.8.8-production]
   workflow_dispatch:
 permissions:
   contents: write
