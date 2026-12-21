@@ -6,7 +6,7 @@ COPY ui.go ./
 COPY assets/syncria.tailwind.css ./assets/syncria.tailwind.css
 RUN npm install --no-audit --no-fund && npm run build:css
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG APP_VERSION=v0.8.6

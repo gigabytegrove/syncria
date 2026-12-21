@@ -1,6 +1,6 @@
 module github.com/gigabytegrove/syncria
 
-go 1.27.4
+go 1.27.5
 
 require (
  github.com/cloudsoda/go-smb2 v0.0.0-20260609183447-7b96c35f5f4b
